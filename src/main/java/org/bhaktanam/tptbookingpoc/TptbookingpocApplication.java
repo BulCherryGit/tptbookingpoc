@@ -8,7 +8,8 @@ public class TptbookingpocApplication {
 
     public static void main(String[] args) {
 
-  System.out.println("Added first statement");
+        System.out.println("Added first statement");
+        System.out.println("Added second statement");
         SpringApplication.run(TptbookingpocApplication.class, args);
     }
 
