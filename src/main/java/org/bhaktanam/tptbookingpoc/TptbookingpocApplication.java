@@ -10,6 +10,7 @@ public class TptbookingpocApplication {
 
         System.out.println("Added first statement");
         System.out.println("Added second statement");
+        System.out.println("about to Run");
         SpringApplication.run(TptbookingpocApplication.class, args);
     }
 
