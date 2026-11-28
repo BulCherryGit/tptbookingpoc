@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: tptbookingpoc-demo
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /api/public/clinics
+    envVars:
+      - key: PORT
+        value: "10000"
+      - key: AI_ENABLED
+        value: "false"
+      - key: AI_LOG_CONTENT
+        value: "false"
+      - key: H2_CONSOLE_ENABLED
+        value: "false"
+      - key: TENANT_BASE_DOMAIN
+        value: localhost
+      - key: OPENAI_MODEL
+        value: gpt-4o-mini
+      - key: OPENAI_API_KEY
+        sync: false

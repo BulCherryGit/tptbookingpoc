@@ -1,11 +1,9 @@
 package org.bhaktanam.tptbookingpoc;
 
-import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.security.SecureRandom;
@@ -13,6 +11,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.DayOfWeek;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -61,13 +60,27 @@ public class BookingService {
     }
 
     public List<SlotView> availability(String serviceId, LocalDate from, LocalDate to, String providerId) {
-        validateDateRange(from, to);
-        TenantContext.Tenant tenant = TenantContext.get();
-        ServiceView service = service(serviceId);
-        return findOpenSlots(tenant, service, from, to, providerId);
+        return availability(serviceId, from, to, providerId, null, null, null);
     }
 
-    public BookingView book(BookingRequest request, String origin) {
+    public List<SlotView> availability(String serviceId, LocalDate from, LocalDate to, String providerId,
+                                       DayOfWeek dayOfWeek, LocalTime afterTime, LocalTime beforeTime) {
+        validateDateRange(from, to);
+        validateTimeRange(afterTime, beforeTime);
+        TenantContext.Tenant tenant = TenantContext.get();
+        ServiceView service = service(serviceId);
+        ZoneId zone = ZoneId.of(tenant.timezone());
+        return findOpenSlots(tenant, service, from, to, providerId).stream()
+                .filter(slot -> {
+                    LocalDateTime clinicStart = LocalDateTime.ofInstant(slot.startsAt(), zone);
+                    return (dayOfWeek == null || clinicStart.getDayOfWeek() == dayOfWeek)
+                            && (afterTime == null || clinicStart.toLocalTime().isAfter(afterTime))
+                            && (beforeTime == null || clinicStart.toLocalTime().isBefore(beforeTime));
+                })
+                .toList();
+    }
+
+    public BookingView book(BookingRequest request) {
         validateBookingRequest(request);
         TenantContext.Tenant tenant = TenantContext.get();
         ServiceView service = service(request.serviceId());
@@ -114,7 +127,7 @@ public class BookingService {
                         appointmentId, tenant.id(), provider.id(), service.id(), patientId, startsAt, endsAt,
                         token, startsAt, now);
 
-                String manageUrl = origin + "/api/public/manage/" + token;
+                String manageUrl = "/api/public/manage/" + token;
                 String messageBody = "Your " + service.name() + " appointment at " + tenant.name() + " is booked for " +
                         start.atZone(ZoneId.of(tenant.timezone())) + ". Manage it here: " + manageUrl;
                 addMessage(tenant.id(), appointmentId, "EMAIL", request.patient().email(), messageBody, now);
@@ -126,7 +139,7 @@ public class BookingService {
                 return new BookingView(appointmentId, "BOOKED", start, start.plusSeconds(service.durationMinutes() * 60L),
                         service.name(), provider.name(), manageUrl);
             }
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
+            throw new BookingException(BookingException.Reason.CONFLICT,
                     "That slot was just taken or is no longer available. Please choose another time.");
         });
     }
@@ -156,7 +169,8 @@ public class BookingService {
                         Instant.ofEpochMilli(rs.getLong("starts_epoch_ms")), rs.getLong("token_expires_epoch_ms"),
                         rs.getString("service_name"), rs.getString("provider_name")), tenant.id(), token, now);
         if (appointments.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "This appointment link is invalid or has expired");
+            throw new BookingException(BookingException.Reason.NOT_FOUND,
+                    "This appointment link is invalid or has expired");
         }
         return appointments.getFirst();
     }
@@ -177,12 +191,14 @@ public class BookingService {
                             rs.getString("service_name"), rs.getString("provider_name"), rs.getString("patient_email")),
                     tenant.id(), token);
             if (appointments.isEmpty() || appointments.getFirst().tokenExpiresAt() <= now) {
-                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "This appointment link is invalid or has expired");
+                throw new BookingException(BookingException.Reason.NOT_FOUND,
+                        "This appointment link is invalid or has expired");
             }
 
             AppointmentRecord appointment = appointments.getFirst();
             if ("CANCELLED".equals(appointment.status())) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "This appointment has already been cancelled");
+                throw new BookingException(BookingException.Reason.CONFLICT,
+                        "This appointment has already been cancelled");
             }
             if ("CONFIRMED".equals(newStatus) && "BOOKED".equals(appointment.status())) {
                 jdbc.update("UPDATE appointments SET status = 'CONFIRMED' WHERE id = ? AND clinic_id = ?",
@@ -195,7 +211,8 @@ public class BookingService {
                 jdbc.update("UPDATE appointments SET status = 'CANCELLED', cancel_reason = ? WHERE id = ? AND clinic_id = ?",
                         reason, appointment.id(), tenant.id());
             } else if (!newStatus.equals(appointment.status())) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "This appointment can no longer be changed");
+                throw new BookingException(BookingException.Reason.CONFLICT,
+                        "This appointment can no longer be changed");
             }
 
             return new ManageView(appointment.id(), newStatus, appointment.startsAt(), appointment.tokenExpiresAt(),
@@ -204,7 +221,7 @@ public class BookingService {
     }
 
     private List<SlotView> findOpenSlots(TenantContext.Tenant tenant, ServiceView service,
-                                        LocalDate from, LocalDate to, String providerId) {
+                                         LocalDate from, LocalDate to, String providerId) {
         String clinicId = tenant.id();
         ZoneId zone = ZoneId.of(tenant.timezone());
         List<Provider> providers = eligibleProviders(clinicId, service.id(), providerId);
@@ -295,7 +312,7 @@ public class BookingService {
                         rs.getInt("duration_minutes"), rs.getInt("buffer_minutes"), rs.getBigDecimal("fee")),
                 TenantContext.get().id(), serviceId);
         if (services.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Service not found");
+            throw new BookingException(BookingException.Reason.NOT_FOUND, "Service not found");
         }
         return services.getFirst();
     }
@@ -320,8 +337,15 @@ public class BookingService {
         if (from == null || to == null || to.isBefore(from)) {
             throw badRequest("from and to must be valid dates, and to must not precede from");
         }
+
         if (to.toEpochDay() - from.toEpochDay() >= MAX_AVAILABILITY_DAYS) {
             throw badRequest("Availability searches are limited to 30 days");
+        }
+    }
+
+    private void validateTimeRange(LocalTime afterTime, LocalTime beforeTime) {
+        if (afterTime != null && beforeTime != null && !beforeTime.isAfter(afterTime)) {
+            throw badRequest("beforeTime must be later than afterTime");
         }
     }
 
@@ -355,8 +379,8 @@ public class BookingService {
         return value == null || value.isBlank() ? null : value.trim();
     }
 
-    private ResponseStatusException badRequest(String message) {
-        return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+    private BookingException badRequest(String message) {
+        return new BookingException(BookingException.Reason.BAD_REQUEST, message);
     }
 
     public record ClinicView(String slug, String name, String address, String phone, String timezone,

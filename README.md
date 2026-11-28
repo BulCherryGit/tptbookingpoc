@@ -2,6 +2,12 @@
 
 A Spring Boot REST API proof of concept for clinic-specific booking. It currently demonstrates tenant routing, clinic-specific services and branding, roster-based appointment availability, concurrent-booking protection, patient appointment management links, and optional Mailtrap confirmation emails.
 
+An optional OpenAI-powered booking assistant can answer clinic/service questions and look up live availability. It is disabled by default; see [AI-BOOKING-ASSISTANT.md](./AI-BOOKING-ASSISTANT.md) for setup and verification instructions.
+
+For a cloud deployment and clinic-specific URL strategy, see [CLOUD-HOSTING-STRATEGY.md](./CLOUD-HOSTING-STRATEGY.md).
+
+For the repository's Render Docker Blueprint and deployment steps, see [RENDER-DEPLOYMENT.md](./RENDER-DEPLOYMENT.md).
+
 ## Requirements
 
 - Java 21
