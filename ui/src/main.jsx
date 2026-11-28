@@ -10,7 +10,6 @@ const initialClinicSlug = clinicPath?.[1] || subdomainClinic || '';
 const pathPrefix = clinicPath ? `/c/${clinicPath[1]}` : '';
 const api = (path) => `${pathPrefix}/api/public${path}`;
 const slotsPerPage = 12;
-const clinicChooserUrl = `${window.location.protocol}//localhost${window.location.port ? `:${window.location.port}` : ''}/`;
 const formatDate = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
 async function request(url, options) {
@@ -18,14 +17,81 @@ async function request(url, options) {
   const contentType = response.headers.get('content-type') || '';
   const payload = contentType.includes('application/json') ? await response.json() : await response.text();
   if (!response.ok) {
-    throw new Error(typeof payload === 'string' ? payload : payload.detail || payload.message || payload.error || `Request failed (${response.status})`);
+    const error = new Error(typeof payload === 'string' ? payload : payload.detail || payload.message || payload.error || `Request failed (${response.status})`);
+    error.status = response.status;
+    throw error;
   }
   return payload;
+}
+
+function BookingAssistantChat({ onStartBooking }) {
+  const [conversationId] = useState(() => crypto.randomUUID());
+  const [messages, setMessages] = useState([
+    { role: 'assistant', content: 'Hi! I can explain clinic services and check available appointment times. What can I help you find?' },
+  ]);
+  const [message, setMessage] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const messagesEndRef = useRef(null);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [messages, loading]);
+
+  async function sendMessage(event) {
+    event.preventDefault();
+    const text = message.trim();
+    if (!text || loading) return;
+    setMessage('');
+    setError('');
+    setMessages((current) => [...current, { role: 'user', content: text }]);
+    setLoading(true);
+    try {
+      const response = await request(api('/assistant/chat'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId, message: text }),
+      });
+      setMessages((current) => [...current, { role: 'assistant', content: response.reply }]);
+    } catch (cause) {
+      setError(cause.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <section className="assistant-card" aria-label="Booking assistant">
+      <div className="assistant-heading">
+        <span className="assistant-icon">✳</span>
+        <div><h3>Booking assistant</h3><small>Ask about services or available times</small></div>
+      </div>
+      <div className="assistant-messages" aria-live="polite">
+        {messages.map((item, index) => (
+          <div className={`assistant-message ${item.role}`} key={`${item.role}-${index}`}>{item.content}</div>
+        ))}
+        {loading && <div className="assistant-message assistant">Checking clinic information…</div>}
+        <div ref={messagesEndRef} />
+      </div>
+      {error && <p className="assistant-error" role="alert">{error}</p>}
+      <form className="assistant-form" onSubmit={sendMessage}>
+        <label className="visually-hidden" htmlFor="assistant-message">Message the booking assistant</label>
+        <input id="assistant-message" maxLength="2000" value={message}
+          onChange={(event) => setMessage(event.target.value)} placeholder="e.g. What is available next week?" />
+        <button type="submit" disabled={loading || !message.trim()} aria-label="Send message">→</button>
+      </form>
+      <button type="button" className="assistant-booking-link" onClick={onStartBooking}>
+        Continue with the booking form
+      </button>
+      <p className="assistant-privacy">Please don’t share personal or health information here. The assistant can’t place a booking.</p>
+    </section>
+  );
 }
 
 function App() {
   const [clinics, setClinics] = useState([]);
   const [clinic, setClinic] = useState(null);
+  const [hostClinicResolved, setHostClinicResolved] = useState(Boolean(initialClinicSlug));
   const [services, setServices] = useState([]);
   const [serviceId, setServiceId] = useState('');
   const [from, setFrom] = useState(() => {
@@ -47,6 +113,7 @@ function App() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(false);
+  const bookingSectionRef = useRef(null);
 
   const selectedService = useMemo(() => services.find((service) => service.id === serviceId), [services, serviceId]);
   const pageCount = Math.ceil(slots.length / slotsPerPage);
@@ -56,6 +123,21 @@ function App() {
     request('/api/public/clinics')
       .then(setClinics)
       .catch((cause) => setError(`Could not load clinic list. Is the API running on port 8080? ${cause.message}`));
+  }, []);
+
+  useEffect(() => {
+    if (initialClinicSlug) return;
+    request('/api/public/clinic-info')
+      .then(async (hostClinic) => {
+        const hostServices = await request('/api/public/services');
+        setClinic(hostClinic);
+        setServices(hostServices);
+        setServiceId((current) => current || hostServices[0]?.id || '');
+      })
+      .catch((cause) => {
+        if (cause.status !== 404) setError(`Could not load this clinic. ${cause.message}`);
+      })
+      .finally(() => setHostClinicResolved(true));
   }, []);
 
   useEffect(() => {
@@ -77,6 +159,13 @@ function App() {
       .catch((cause) => setError(`Could not load this clinic. Check its slug and confirm the API is running. ${cause.message}`))
       .finally(() => setLoading(false));
   }, []);
+
+  const clinicBaseHost = clinic && window.location.hostname.toLowerCase().startsWith(`${clinic.slug.toLowerCase()}.`)
+    ? window.location.hostname.slice(clinic.slug.length + 1)
+    : '';
+  const clinicChooserUrl = clinicBaseHost
+    ? `${window.location.protocol}//${clinicBaseHost}${window.location.port ? `:${window.location.port}` : ''}/`
+    : `${window.location.origin}/`;
 
   function chooseClinic(slug) {
     if (slug) window.location.assign(`/c/${slug}`);
@@ -168,7 +257,11 @@ function App() {
     }
   }
 
-  if (!initialClinicSlug) {
+  if (!initialClinicSlug && !hostClinicResolved) {
+    return <main className="chooser-page"><div className="chooser-card">Loading clinic…</div></main>;
+  }
+
+  if (!initialClinicSlug && !clinic) {
     return (
       <main className="chooser-page">
         <div className="chooser-card">
@@ -220,7 +313,7 @@ function App() {
         {notice && <div className="alert success" role="status">{notice}</div>}
 
         <section className="booking-layout">
-          <div className="booking-main">
+          <div className="booking-main" ref={bookingSectionRef}>
             <div className="section-heading"><div><div className="eyebrow">ONLINE APPOINTMENTS</div><h2>Find a time that works</h2></div><span className="step-count">01 — 03</span></div>
             <form className="search-panel" onSubmit={findSlots}>
               <label>What would you like to book?
@@ -291,6 +384,7 @@ function App() {
               <div className="aside-foot">Need a hand? Call us<br /><strong>{clinic?.phone}</strong></div>
             </div>
             <div className="privacy-note"><span>◈</span><p>Your information is used only to manage this demo appointment. Please use fictional details.</p></div>
+            <BookingAssistantChat onStartBooking={() => bookingSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />
           </aside>
         </section>
         <footer>Clinic Booking POC <span>•</span> Simulated notifications · Demo data only</footer>

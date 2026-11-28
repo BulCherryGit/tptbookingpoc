@@ -31,7 +31,9 @@ public class TenantContextFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String requestUri = request.getRequestURI();
-        return "/h2-console".equals(requestUri) || requestUri.startsWith("/h2-console/");
+        return "/h2-console".equals(requestUri) || requestUri.startsWith("/h2-console/") ||
+                "/index.html".equals(requestUri) || "/favicon.ico".equals(requestUri) ||
+                requestUri.startsWith("/assets/");
     }
 
     @Override
@@ -39,8 +41,7 @@ public class TenantContextFilter extends OncePerRequestFilter {
                                     FilterChain filterChain) throws ServletException, IOException {
         String requestUri = request.getRequestURI();
         String host = request.getServerName().toLowerCase(Locale.ROOT);
-        if ("/api/public/clinics".equals(requestUri) ||
-                ("/".equals(requestUri) && host.equals(baseDomain))) {
+        if ("/api/public/clinics".equals(requestUri) || "/".equals(requestUri)) {
             filterChain.doFilter(request, response);
             return;
         }

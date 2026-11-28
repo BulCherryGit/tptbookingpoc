@@ -1,0 +1,13 @@
+.git
+.github
+.vscode
+.idea
+.mvn/wrapper/maven-wrapper.jar
+target
+ui/node_modules
+ui/dist
+ui/.env
+ui/.env.*
+.env
+.env.*
+*.log

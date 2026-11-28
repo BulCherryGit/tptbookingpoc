@@ -12,6 +12,8 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import java.time.LocalDate;
 import java.time.Instant;
+import java.time.DayOfWeek;
+import java.time.LocalTime;
 import java.time.ZoneId;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -20,6 +22,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
@@ -40,11 +43,61 @@ class TptbookingpocApplicationTests {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private BookingService bookingService;
+
     @MockitoBean
     private EmailNotificationSender emailSender;
 
     @Test
     void contextLoads() {
+    }
+
+    @Test
+    void availabilityFiltersWeekdaysAndExclusiveLocalTimeBoundaries() {
+        ZoneId clinicZone = ZoneId.of("Australia/Sydney");
+        LocalDate from = LocalDate.now(clinicZone).plusDays(2);
+        LocalDate to = from.plusDays(13);
+        TenantContext.set(new TenantContext.Tenant("sunrise-dental", "sunrise-dental", "Sunrise Dental",
+                "Australia/Sydney", "#0E7490", "address", "phone", "description"));
+        try {
+            List<BookingService.SlotView> sundaySlots = bookingService.availability(
+                    "sunrise-dental-service-1", from, to, null, DayOfWeek.SUNDAY, null, null);
+            List<BookingService.SlotView> afternoonSlots = bookingService.availability(
+                    "sunrise-dental-service-1", from, to, null, null,
+                    LocalTime.of(11, 0), LocalTime.of(16, 0));
+
+            assertTrue(sundaySlots.isEmpty());
+            assertFalse(afternoonSlots.isEmpty());
+            assertTrue(afternoonSlots.stream().allMatch(slot -> {
+                var clinicStart = slot.startsAt().atZone(clinicZone);
+                return clinicStart.toLocalTime().isAfter(LocalTime.of(11, 0))
+                        && clinicStart.toLocalTime().isBefore(LocalTime.of(16, 0));
+            }));
+        } finally {
+            TenantContext.clear();
+        }
+    }
+
+    @Test
+    void assistantEndpointIsTenantScopedAndExplainsWhenAiIsDisabled() throws Exception {
+        mockMvc.perform(post("/c/sunrise-dental/api/public/assistant/chat")
+                        .header("Host", "localhost")
+                        .contentType("application/json")
+                        .content("{\"conversationId\":\"00000000-0000-0000-0000-000000000001\",\"message\":\"Hello\"}"))
+                .andExpect(status().isServiceUnavailable());
+
+        mockMvc.perform(post("/api/public/assistant/chat")
+                        .header("Host", "localhost")
+                        .contentType("application/json")
+                        .content("{\"message\":\"Hello\"}"))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(post("/c/sunrise-dental/api/public/assistant/chat")
+                        .header("Host", "localhost")
+                        .contentType("application/json")
+                        .content("{\"message\":\"   \"}"))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

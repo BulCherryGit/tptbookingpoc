@@ -46,7 +46,10 @@ public class PublicBookingController {
     @PostMapping({"/api/public/appointments", "/c/{slug}/api/public/appointments"})
     public BookingService.BookingView book(@RequestBody BookingService.BookingRequest request,
                                             HttpServletRequest servletRequest) {
-        return bookingService.book(request, origin(servletRequest));
+        BookingService.BookingView booking = bookingService.book(request);
+        return new BookingService.BookingView(booking.appointmentId(), booking.status(), booking.startsAt(),
+                booking.endsAt(), booking.serviceName(), booking.providerName(),
+                origin(servletRequest) + booking.manageUrl());
     }
 
     @GetMapping(value = {"/api/public/manage/{token}", "/c/{slug}/api/public/manage/{token}"},
