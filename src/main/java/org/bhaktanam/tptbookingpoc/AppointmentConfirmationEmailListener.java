@@ -32,7 +32,7 @@ public class AppointmentConfirmationEmailListener {
             return;
         }
         if (!emailSender.isConfigured()) {
-            LOGGER.info("Mailtrap is not configured; confirmation email for appointment {} remains simulated",
+            LOGGER.info("Email sending is disabled; confirmation email for appointment {} remains simulated",
                     event.appointmentId());
             return;
         }
@@ -57,9 +57,17 @@ public class AppointmentConfirmationEmailListener {
 
     private String messageBody(AppointmentConfirmedEvent event) {
         String appointmentTime = event.startsAt().atZone(ZoneId.of(event.timezone())).format(APPOINTMENT_TIME_FORMAT);
-        return "Your appointment is confirmed.\n\n" +
+        String greetingName = event.recipientName() == null || event.recipientName().isBlank()
+                ? "there"
+                : event.recipientName().trim();
+        return "Hello " + greetingName + ",\n\n" +
+                "We’re pleased to confirm your appointment.\n\n" +
+                "Appointment details:\n" +
                 "Clinic: " + event.clinicName() + "\n" +
+                "Service: " + event.serviceName() + "\n" +
+                "Provider: " + event.providerName() + "\n" +
                 "Date and time: " + appointmentTime + " (" + event.timezone() + ")\n\n" +
-                "For changes, please contact the clinic at " + event.clinicPhone() + ".";
+                "We look forward to welcoming you. If you need to make a change, " +
+                "please contact us at " + event.clinicPhone() + ".";
     }
 }

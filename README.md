@@ -1,6 +1,6 @@
 # Clinic Booking and Roster POC
 
-A Spring Boot REST API proof of concept for clinic-specific booking. It currently demonstrates tenant routing, clinic-specific services and branding, roster-based appointment availability, concurrent-booking protection, patient appointment management links, and optional Mailtrap confirmation emails.
+A Spring Boot REST API proof of concept for clinic-specific booking. It currently demonstrates tenant routing, clinic-specific services and branding, roster-based appointment availability, concurrent-booking protection, patient appointment management links, and configurable confirmation email delivery through Mailtrap or Gmail API.
 
 An optional OpenAI-powered booking assistant can answer clinic/service questions and look up live availability. It is disabled by default; see [AI-BOOKING-ASSISTANT.md](./AI-BOOKING-ASSISTANT.md) for setup and verification instructions.
 
@@ -25,21 +25,46 @@ From the repository root in PowerShell:
 
 The API listens on port `8080`. H2 is in-memory: the three sample clinics, services, providers, and weekday shifts are seeded on startup and are reset when the application restarts.
 
-### Mailtrap appointment confirmation email
+### Appointment confirmation email
 
-The app sends a confirmation email after a patient changes an appointment from **BOOKED** to **CONFIRMED** (from the UI or the patient manage link). It uses the official Mailtrap Java SDK. The API token and verified sender address are read from runtime environment variables, not committed to the source tree. With no token configured, notifications remain simulated as before.
+The app sends a confirmation email after a patient changes an appointment from **BOOKED** to **CONFIRMED** (from the UI or the patient manage link). Select one provider with `EMAIL_PROVIDER`: `disabled` (default), `mailtrap`, or `gmail`. With email disabled, notifications remain simulated.
 
-Use a Mailtrap **Email Sending** API token and a sender address from a verified sending domain. An Email Sandbox token is for capturing test emails and is not interchangeable with the Sending API token used by this integration.
+#### Gmail API (POC)
 
-In PowerShell, set the values before starting the API:
+Use a dedicated Gmail account for testing if possible. The Gmail API sends to the email address entered on the booking; `GMAIL_FROM_EMAIL` must be the authenticated Gmail account or a send-as address already authorized in that account.
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), create/select a project and enable **Gmail API**.
+2. Configure the OAuth consent screen. For a personal Gmail account, choose **External**, leave the app in **Testing** for a local POC, and add the Gmail account that will send emails as a test user.
+3. Create an OAuth client ID. For the OAuth Playground instructions below, choose a **Web application** and add `https://developers.google.com/oauthplayground` as an authorized redirect URI.
+4. Open [OAuth 2.0 Playground](https://developers.google.com/oauthplayground), open its settings, enable **Use your own OAuth credentials**, and enter that OAuth client's ID and secret.
+5. In Step 1, enter `https://www.googleapis.com/auth/gmail.send` as the scope and authorize using the sending Gmail account. In Step 2, exchange the authorization code and copy the **refresh token**. Treat the client secret and refresh token as passwords; do not commit them.
+6. Set the environment values in the same PowerShell window that starts the backend:
 
 ```powershell
+$env:EMAIL_PROVIDER = 'gmail'
+$env:GMAIL_CLIENT_ID = 'your-google-oauth-client-id'
+$env:GMAIL_CLIENT_SECRET = 'your-google-oauth-client-secret'
+$env:GMAIL_REFRESH_TOKEN = 'your-google-oauth-refresh-token'
+$env:GMAIL_FROM_EMAIL = 'your-sending-gmail@gmail.com'
+.\mvnw.cmd spring-boot:run
+```
+
+With the OAuth consent screen in **Testing**, Google refresh tokens generally expire after seven days for Gmail scopes, so you may need to authorize again. Publishing an app that requests Gmail access to other users can require Google verification; this POC setup is for your own test account. Gmail also enforces account sending limits and policies, so do not treat a personal account as production email infrastructure.
+
+Enter a recipient address in the booking UI, book an appointment, then click **Confirm appointment**. Check the `MESSAGES` table in the H2 console; the email notification status changes from `SIMULATED` to `SENT` or `FAILED`. The appointment confirmation is saved even if Gmail is unavailable; failures are logged and recorded, and the patient can still see the confirmed appointment. Email delivery is synchronous after the database commit in this POC; a durable queue and retry policy would be the next step before production use.
+
+#### Mailtrap
+
+To select Mailtrap instead, set `EMAIL_PROVIDER=mailtrap` and provide an Email Sending API token and verified sender address:
+
+```powershell
+$env:EMAIL_PROVIDER = 'mailtrap'
 $env:MAILTRAP_API_TOKEN = 'your-mailtrap-sending-api-token'
 $env:MAILTRAP_FROM_EMAIL = 'bookings@your-verified-domain.example'
 .\mvnw.cmd spring-boot:run
 ```
 
-Enter an email address in the booking UI, book an appointment, then click **Confirm appointment**. Check Mailtrap's sending logs and the `MESSAGES` table in the H2 console; the email notification status changes from `SIMULATED` to `SENT` or `FAILED`. The appointment confirmation is saved even if Mailtrap is unavailable; failures are logged and recorded, and the patient can still see the confirmed appointment. Email delivery is synchronous after the database commit in this POC; a durable queue and retry policy would be the next step before production use.
+An Email Sandbox token is for capturing test emails and is not interchangeable with the Sending API token used by this integration.
 
 ### View the H2 database
 
@@ -224,4 +249,4 @@ The integration tests cover clinic/subdomain and path tenant resolution, unknown
 
 ## Current POC boundaries
 
-This phase implements the public booking backend and a separate React public-booking UI. Staff login, role-based access, staff or service management API, roster editor, leave workflow, scheduled reminders, SMS delivery, message-log UI, and reporting dashboard are not implemented yet. Email is sent through Mailtrap only when configured; otherwise email and SMS notifications are recorded as simulated. The database is in-memory and the seed data is fictional. Do not deploy this POC or enter real patient information.
+This phase implements the public booking backend and a separate React public-booking UI. Staff login, role-based access, staff or service management API, roster editor, leave workflow, scheduled reminders, SMS delivery, message-log UI, and reporting dashboard are not implemented yet. Email is sent through the selected provider only when configured; otherwise email and SMS notifications are recorded as simulated. The database is in-memory and the seed data is fictional. Do not deploy this POC or enter real patient information.

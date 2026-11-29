@@ -168,7 +168,9 @@ class TptbookingpocApplicationTests {
                 "SELECT status FROM messages WHERE appointment_id = ? AND channel = 'EMAIL'",
                 String.class, appointmentId));
         verify(emailSender).send(eq("patient@example.test"), eq("Appointment confirmed - Sunrise Dental"),
-                contains("Date and time:"));
+                contains("We’re pleased to confirm your appointment."));
+        verify(emailSender).send(eq("patient@example.test"), eq("Appointment confirmed - Sunrise Dental"),
+                contains("Hello Test Patient"));
 
         mockMvc.perform(post("/api/public/manage/" + token + "/cancel").header("Host", host)
                         .param("reason", "Patient request"))
