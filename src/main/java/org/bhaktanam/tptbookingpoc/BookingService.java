@@ -128,8 +128,14 @@ public class BookingService {
                         token, startsAt, now);
 
                 String manageUrl = "/api/public/manage/" + token;
-                String messageBody = "Your " + service.name() + " appointment at " + tenant.name() + " is booked for " +
-                        start.atZone(ZoneId.of(tenant.timezone())) + ". Manage it here: " + manageUrl;
+                String messageBody = "Hello " + request.patient().name().trim() + ",\n\n" +
+                        "We’re pleased to confirm that your " + service.name() + " appointment has been booked.\n\n" +
+                        "Appointment details:\n" +
+                        "Clinic: " + tenant.name() + "\n" +
+                        "Service: " + service.name() + "\n" +
+                        "Provider: " + provider.name() + "\n" +
+                        "Date and time: " + start.atZone(ZoneId.of(tenant.timezone())) + "\n\n" +
+                        "Please confirm or manage your appointment here: " + manageUrl;
                 addMessage(tenant.id(), appointmentId, "EMAIL", request.patient().email(), messageBody, now);
                 if (request.patient().smsConsent()) {
                     addMessage(tenant.id(), appointmentId, "SMS", request.patient().phone(),
@@ -180,7 +186,8 @@ public class BookingService {
         long now = System.currentTimeMillis();
         return transactions.execute(status -> {
             List<AppointmentRecord> appointments = jdbc.query("SELECT a.id, a.status, a.starts_epoch_ms, a.token_expires_epoch_ms, " +
-                            "s.name AS service_name, p.display_name AS provider_name, patients.email AS patient_email " +
+                            "s.name AS service_name, p.display_name AS provider_name, " +
+                            "patients.full_name AS patient_name, patients.email AS patient_email " +
                             "FROM appointments a " +
                             "JOIN services s ON s.id = a.service_id AND s.clinic_id = a.clinic_id " +
                             "JOIN providers p ON p.id = a.provider_id AND p.clinic_id = a.clinic_id " +
@@ -188,7 +195,8 @@ public class BookingService {
                             "WHERE a.clinic_id = ? AND a.manage_token = ? FOR UPDATE",
                     (rs, rowNum) -> new AppointmentRecord(rs.getString("id"), rs.getString("status"),
                             Instant.ofEpochMilli(rs.getLong("starts_epoch_ms")), rs.getLong("token_expires_epoch_ms"),
-                            rs.getString("service_name"), rs.getString("provider_name"), rs.getString("patient_email")),
+                            rs.getString("service_name"), rs.getString("provider_name"),
+                            rs.getString("patient_name"), rs.getString("patient_email")),
                     tenant.id(), token);
             if (appointments.isEmpty() || appointments.getFirst().tokenExpiresAt() <= now) {
                 throw new BookingException(BookingException.Reason.NOT_FOUND,
@@ -204,8 +212,8 @@ public class BookingService {
                 jdbc.update("UPDATE appointments SET status = 'CONFIRMED' WHERE id = ? AND clinic_id = ?",
                         appointment.id(), tenant.id());
                 eventPublisher.publishEvent(new AppointmentConfirmedEvent(tenant.id(), appointment.id(),
-                        appointment.patientEmail(), tenant.name(), tenant.phone(), appointment.startsAt(),
-                        tenant.timezone()));
+                        appointment.patientName(), appointment.patientEmail(), tenant.name(), tenant.phone(),
+                        appointment.serviceName(), appointment.providerName(), appointment.startsAt(), tenant.timezone()));
             } else if ("CANCELLED".equals(newStatus) &&
                     ("BOOKED".equals(appointment.status()) || "CONFIRMED".equals(appointment.status()))) {
                 jdbc.update("UPDATE appointments SET status = 'CANCELLED', cancel_reason = ? WHERE id = ? AND clinic_id = ?",
@@ -411,7 +419,8 @@ public class BookingService {
     }
 
     private record AppointmentRecord(String id, String status, Instant startsAt, long tokenExpiresAt,
-                                     String serviceName, String providerName, String patientEmail) {
+                                     String serviceName, String providerName, String patientName,
+                                     String patientEmail) {
     }
 
     private record Provider(String id, String name) {
